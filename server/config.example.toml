@@ -1,0 +1,29 @@
+# Copy to config.toml and edit.
+# This server does NOT connect to Oscar or its database. It only keeps the
+# vaccine inventory: vaccines, product codes, lots, expiry dates and doses on hand.
+
+[server]
+bind = "0.0.0.0"
+port = 8766                 # RoomFlow uses 8765, so the two can run on the same machine
+# Long random string; paste the same value into the Receive page and the userscript.
+#   python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+api_token = "CHANGE_ME"
+# Only accept requests from these networks. For an office-only server, use your
+# office LAN, e.g. ["192.168.1.0/24"]. Leave empty [] to allow any source (token still required).
+allowed_networks = []
+# Set true if running behind Caddy/nginx that sets X-Real-IP.
+behind_proxy = false
+sqlite_path = "vaxstock.sqlite3"
+
+[inventory]
+expiry_warn_days = 60       # lots expiring within this many days get the "!" flag
+usage_window_days = 90      # the run-out estimate averages use over at most this many days
+min_usage_span_days = 7     # ...and never over less than this
+
+[backup]
+enabled = true
+hour = 2                    # daily backup at 02:00 (server's local time)
+folder = "backups"          # relative to app.py, or an absolute path
+keep = 30                   # newest backups to keep
+# Optional second copy, e.g. a mounted NAS share or a synced folder:
+# copy_to = "/mnt/nas/vaxstock-backups"

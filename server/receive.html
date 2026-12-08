@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vax-Stock - Receive &amp; Inventory</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7280; --line:#e3e6eb;
+          --accent:#1f6feb; --warn:#b45309; --warnbg:#fff4e0; --bad:#b91c1c; --badbg:#fde8e8; --ok:#15803d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:10px 20px; background:#1d2330; color:#fff; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0 12px 0 0; }
+  header label { font-size:12px; opacity:.85; }
+  header input { padding:4px 6px; border-radius:4px; border:0; width:160px; }
+  main { max-width:1150px; margin:0 auto; padding:16px 20px 60px; display:grid; gap:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px 16px; }
+  .card h2 { font-size:15px; margin:0 0 10px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+  .field { display:flex; flex-direction:column; gap:3px; }
+  .field label { font-size:12px; color:var(--muted); }
+  input, select, button { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:5px; }
+  #scan { width:100%; font-size:18px; padding:10px 12px; border:2px solid var(--accent); }
+  button { background:var(--accent); color:#fff; border-color:var(--accent); cursor:pointer; }
+  button.secondary { background:#fff; color:var(--ink); border-color:var(--line); }
+  button.small { padding:2px 8px; font-size:12px; }
+  button.danger { background:#fff; color:var(--bad); border-color:#f3c4c4; }
+  .msg { margin-top:10px; padding:8px 10px; border-radius:5px; display:none; }
+  .msg.ok { display:block; background:#e8f6ec; color:var(--ok); }
+  .msg.err { display:block; background:var(--badbg); color:var(--bad); }
+  .msg.warn { display:block; background:var(--warnbg); color:var(--warn); }
+  #result { margin-top:12px; display:none; }
+  .kv { display:grid; grid-template-columns:110px 1fr; gap:2px 10px; margin-bottom:10px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  tr.vac td { background:#f0f3f8; font-weight:600; }
+  tr.lot td:first-child { padding-left:26px; }
+  .flag { font-weight:700; }
+  .flag.soon { color:var(--warn); }
+  .flag.exp { color:var(--bad); }
+  tr.expired td { background:var(--badbg); }
+  tr.soon td { background:var(--warnbg); }
+  .muted { color:var(--muted); }
+  .num { text-align:right; font-variant-numeric:tabular-nums; }
+  .actions { white-space:nowrap; text-align:right; }
+  .hidden { display:none !important; }
+  #log td { font-size:12px; }
+  .pill { display:inline-block; padding:0 6px; border-radius:9px; font-size:11px; background:#eef1f5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>💉 Vax-Stock</h1>
+  <label>Token <input id="apikey" type="password" autocomplete="off"></label>
+  <span id="conn" class="muted" style="color:#cbd5e1"></span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Scan to receive stock</h2>
+    <input id="scan" placeholder="Click here and scan a carton or syringe…" autocomplete="off" autofocus>
+    <div class="row" style="margin-top:8px">
+      <label><input type="checkbox" id="autoadd"> Add known products straight away (1 pack per scan)</label>
+    </div>
+    <div id="scanmsg" class="msg"></div>
+
+    <div id="result">
+      <div class="kv" id="parsedkv"></div>
+
+      <!-- Known product: confirm quantity -->
+      <div id="knownbox" class="hidden">
+        <div class="row">
+          <div class="field"><label>Packs scanned</label><input id="packs" type="number" min="1" value="1" style="width:90px"></div>
+          <div class="field"><label>Doses to add</label><input id="doses" type="number" min="1" style="width:90px"></div>
+          <button id="addbtn">Add to stock (Enter)</button>
+          <button class="secondary" id="cancelbtn">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Unknown product: link it once -->
+      <div id="linkbox" class="hidden">
+        <p style="margin:0 0 8px"><b>New product code.</b> Link it to a vaccine once and future scans will be recognised.</p>
+        <div class="row">
+          <div class="field"><label>Vaccine</label>
+            <select id="linkvac"></select></div>
+          <div class="field"><label>Doses per scan</label><input id="linkdoses" type="number" min="1" value="1" style="width:90px"></div>
+          <div class="field"><label>Description (optional)</label><input id="linkdesc" placeholder="e.g. carton of 10" style="width:170px"></div>
+        </div>
+        <div id="newvacbox" class="row hidden" style="margin-top:8px">
+          <div class="field"><label>Vaccine name</label><input id="nv_name" placeholder="e.g. Shingrix" style="width:170px"></div>
+          <div class="field"><label>Oscar prevention type</label><select id="nv_prev" class="type-select"></select></div>
+          <div class="field"><label>Route</label>
+            <select id="nv_route" class="route-select"></select></div>
+          <div class="field"><label>Manufacturer</label><input id="nv_mfr" style="width:150px"></div>
+          <div class="field"><label>Usual site</label><select id="nv_site" class="site-select"></select></div>
+          <div class="field"><label>Dose (mL, optional)</label><input id="nv_dose" placeholder="e.g. 0.5" style="width:90px"></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button id="linkbtn">Link and add to stock</button>
+          <button class="secondary" id="cancelbtn2">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Add stock by hand</h2>
+    <div class="row">
+      <div class="field"><label>Vaccine</label><select id="m_vac"></select></div>
+      <div class="field"><label>Lot</label><input id="m_lot" style="width:130px"></div>
+      <div class="field"><label>Expiry</label><input id="m_exp" type="date"></div>
+      <div class="field"><label>Doses</label><input id="m_doses" type="number" min="1" value="1" style="width:80px"></div>
+      <button id="m_add">Add</button>
+    </div>
+    <div id="manmsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+      <h2 style="margin:0">Inventory</h2>
+      <span class="muted" id="legend"></span>
+    </div>
+    <table>
+      <thead><tr>
+        <th>Vaccine / lot</th><th>Expiry</th><th class="num">On hand</th>
+        <th class="num">Used (30 d)</th><th class="num">Use rate</th><th>Runs out</th><th class="actions"></th>
+      </tr></thead>
+      <tbody id="stock"><tr><td colspan="7" class="muted">Enter the token above to load inventory.</td></tr></tbody>
+    </table>
+    <div id="stockmsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>Vaccines &amp; product codes</h2>
+    <p class="muted" style="margin:0 0 8px">Each product code (carton or single syringe) adds its "doses per scan" every time it's scanned.
+      <b>Zero out</b> sets every lot to 0 so you can start counting again. The vaccine, its product codes and its usage history stay, so the run-out estimate keeps working.
+      <b>Delete vaccine</b> removes it from the list completely, including its history and product codes.</p>
+    <div class="row" style="margin-bottom:12px;padding:10px;background:#f0f3f8;border-radius:6px">
+      <div class="field"><label>New vaccine name</label><input id="av_name" placeholder="e.g. Shingrix" style="width:160px"></div>
+      <div class="field"><label>Oscar prevention type</label><select id="av_prev" class="type-select"></select></div>
+      <div class="field"><label>Route</label>
+        <select id="av_route" class="route-select"></select></div>
+      <div class="field"><label>Manufacturer</label><input id="av_mfr" style="width:130px"></div>
+      <div class="field"><label>Usual site</label><select id="av_site" class="site-select"></select></div>
+      <div class="field"><label>Dose (optional)</label><input id="av_dose" placeholder="e.g. 0.5" style="width:70px"></div>
+      <div class="field"><label>Product code (optional - scan box here)</label><input id="av_code" placeholder="scan or 14 digits" style="width:190px"></div>
+      <div class="field"><label>Doses per scan</label><input id="av_doses" type="number" min="1" value="1" style="width:80px"></div>
+      <button id="av_add">Add vaccine</button>
+    </div>
+    <table>
+      <thead><tr><th>Vaccine / belongs to</th><th>Product code</th><th>Description</th><th class="num">Doses per scan</th><th class="actions"></th></tr></thead>
+      <tbody id="manage"></tbody>
+    </table>
+    <div id="managemsg" class="msg"></div>
+  </section>
+
+  <section class="card">
+    <h2>Recent activity</h2>
+    <table id="log"><tbody></tbody></table>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} }
+  };
+  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+  // The clinic's Oscar immunization types (the "prevention=" value on each Add Prevention form).
+  // [value, label]. To add one, copy its prevention= value from the form's address.
+  const TYPES = [["", "(choose)"], ["Inf", "Inf (Flu)"], ["Tdap", "Tdap"], ["Td", "Td"], ["DTaP-IPV", "DTaP-IPV (Tdap-IPV)"],
+    ["DTaP-IPV-Hib", "DTaP-IPV-Hib"], ["Pneu-C", "Pneu-C"], ["RZV", "RZV (Shingrix)"],
+    ["MMR", "MMR"], ["MMRV", "MMRV"], ["VZ", "VZ (Varicella)"], ["MenC-C", "MenC-C"], ["Men-C-ACYW", "Men-C-ACYW"],
+    ["HPV", "HPV"], ["HB", "HB (Hepatitis B)"], ["HAHB", "HAHB (Twinrix)"], ["Rota", "Rota"],
+    ["COVID-19", "COVID-19"], ["RSV", "RSV"], ["RSVAb", "RSVAb (Beyfortus)"]];
+
+  // Oscar's own Route and Location lists (AddPreventionData.jsp), so a choice always matches the form.
+  // [value stored, label shown]. Blank = use the slot's default from the Oscar userscript.
+  const ROUTES = [["", "(slot default)"], ["IM", "Intramuscular: IM"], ["SC", "Subcutaneous: SC"],
+    ["ID", "Intradermal: ID"], ["IN", "Intranasal: IN"], ["PO", "Oral: PO"], ["INFL", "Infiltrate: INFL"],
+    ["IV", "Intravenous: IV"], ["Percutaneous", "Percutaneous"]];
+  const SITES = [["", "(slot default)"],
+    ...["Left deltoid muscle", "Right deltoid muscle"].map(x => [x, x]),
+    ["Left vastus lateralis muscle", "Left vastus lateralis muscle (thigh)"],
+    ["Right vastus lateralis muscle", "Right vastus lateralis muscle (thigh)"],
+    ...["Left arm", "Right arm", "Left leg", "Right leg", "Mouth", "Both nostrils", "Left nostril", "Right nostril",
+        "Left forearm", "Right forearm", "Left ventrogluteal region", "Right ventrogluteal region",
+        "Left dorsogluteal region", "Right dorsogluteal region", "Left suprascapular region", "Right suprascapular region",
+        "Left buttock", "Right buttock", "Buttock", "Wound"].map(x => [x, x])];
+  // Options HTML; a saved value that isn't in the list (typed before drop-downs existed) is kept as an option.
+  function optionsHtml(list, cur) {
+    const known = list.some(([v]) => v.toLowerCase() === String(cur || "").toLowerCase());
+    const extra = cur && !known ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : "";
+    return extra + list.map(([v, label]) =>
+      `<option value="${esc(v)}" ${known && v.toLowerCase() === String(cur).toLowerCase() ? "selected" : ""}>${esc(label)}</option>`).join("");
+  }
+  document.querySelectorAll(".route-select").forEach(s => s.innerHTML = optionsHtml(ROUTES, "IM"));
+  document.querySelectorAll(".type-select").forEach(s => s.innerHTML = optionsHtml(TYPES, ""));
+  document.querySelectorAll(".site-select").forEach(s => s.innerHTML = optionsHtml(SITES, ""));
+
+  $("apikey").value = store.get("vax_api_key");
+  $("autoadd").checked = store.get("vax_autoadd") === "1";
+  $("apikey").addEventListener("change", e => { store.set("vax_api_key", e.target.value.trim()); refresh(); });
+  $("autoadd").addEventListener("change", e => store.set("vax_autoadd", e.target.checked ? "1" : "0"));
+
+  async function api(path, body) {
+    const res = await fetch(path, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json", "X-VaxStock-Token": $("apikey").value.trim() },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) { const err = new Error(data.error || res.statusText); err.data = data; err.status = res.status; throw err; }
+    return data;
+  }
+
+  function show(el, kind, text) {
+    const m = $(el); m.className = "msg " + kind; m.textContent = text;
+    if (kind === "ok") setTimeout(() => { if (m.textContent === text) m.className = "msg"; }, 6000);
+  }
+  function hide(el) { $(el).className = "msg"; }
+
+  // ---------------- vaccines list (for selects) ----------------
+  let vaccines = [];
+  async function loadVaccines() {
+    vaccines = (await api("/api/vaccines")).vaccines;
+    const opts = vaccines.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join("");
+    $("m_vac").innerHTML = opts || `<option value="">(scan a product first)</option>`;
+    $("linkvac").innerHTML = opts + `<option value="new">➕ New vaccine…</option>`;
+    $("linkvac").value = vaccines.length ? vaccines[0].id : "new";
+    toggleNewVac();
+  }
+  function toggleNewVac() { $("newvacbox").classList.toggle("hidden", $("linkvac").value !== "new"); }
+  $("linkvac").addEventListener("change", toggleNewVac);
+
+  // ---------------- scanning ----------------
+  let current = null;   // { raw, parsed, product }
+
+  function resetScan() {
+    current = null;
+    $("result").style.display = "none";
+    $("knownbox").classList.add("hidden");
+    $("linkbox").classList.add("hidden");
+    $("scan").value = "";
+    $("scan").focus();
+  }
+  $("cancelbtn").onclick = resetScan;
+  $("cancelbtn2").onclick = resetScan;
+
+  $("scan").addEventListener("keydown", async e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const raw = $("scan").value;
+    if (!raw.trim()) {                       // second Enter confirms a pending add
+      if (current && current.product) addCurrent();
+      return;
+    }
+    $("scan").value = "";
+    hide("scanmsg");
+    try {
+      const r = await api("/api/parse", { raw });
+      current = { raw, parsed: r.parsed, product: r.product };
+      renderParsed();
+      if (r.product && $("autoadd").checked && !r.parsed.warnings.length) addCurrent();
+    } catch (err) { show("scanmsg", "err", err.message); }
+  });
+
+  function renderParsed() {
+    const p = current.parsed, prod = current.product;
+    $("result").style.display = "block";
+    $("parsedkv").innerHTML = [
+      ["Product", prod ? `<b>${esc(prod.name)}</b> <span class="pill">${esc(prod.description || prod.doses_per_scan + " per scan")}</span>`
+                       : `<span class="flag soon">Not linked yet</span>`],
+      ["Product code", esc(p.gtin || "—")],
+      ["Lot", `<b>${esc(p.lot || "—")}</b>`],
+      ["Expiry", esc(p.expiry || "—")],
+    ].map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join("");
+    if (p.warnings.length) show("scanmsg", "warn", p.warnings.join(" · "));
+
+    const known = !!prod;
+    $("knownbox").classList.toggle("hidden", !known);
+    $("linkbox").classList.toggle("hidden", known);
+    if (known) {
+      $("packs").value = 1;
+      $("doses").value = prod.doses_per_scan;
+      $("scan").focus();                     // Enter on the empty scan box = Add
+    } else {
+      $("linkdoses").value = 1;
+      $("linkdesc").value = "";
+    }
+  }
+  $("packs").addEventListener("input", () => {
+    if (current && current.product) $("doses").value = Math.max(1, +$("packs").value || 1) * current.product.doses_per_scan;
+  });
+  $("addbtn").onclick = addCurrent;
+
+  async function addCurrent() {
+    if (!current) return;
+    try {
+      const r = await api("/api/receive", { raw: current.raw, doses: +$("doses").value || undefined });
+      show("scanmsg", "ok", `Added ${r.added} × ${current.product.name} lot ${r.lot} (exp ${r.expiry}). Lot now has ${r.qty}.`);
+      resetScan(); refresh();
+    } catch (err) { show("scanmsg", "err", err.message); }
+  }
+
+  $("linkbtn").onclick = async () => {
+    if (!current) return;
+    try {
+      let vid = $("linkvac").value;
+      if (vid === "new") {
+        if (!$("nv_prev").value) throw new Error("Choose the Oscar prevention type.");
+        const v = await api("/api/vaccines", { name: $("nv_name").value, prevention_type: $("nv_prev").value,
+                                               route: $("nv_route").value, manufacturer: $("nv_mfr").value,
+                                               default_site: $("nv_site").value, dose: $("nv_dose").value });
+        vid = v.id;
+      }
+      const prod = await api("/api/gtins", { gtin: current.parsed.gtin, vaccine_id: +vid,
+                                             doses_per_scan: +$("linkdoses").value || 1, description: $("linkdesc").value });
+      current.product = prod;
+      await loadVaccines();
+      const r = await api("/api/receive", { raw: current.raw });
+      show("scanmsg", "ok", `Linked and added ${r.added} × ${prod.name} lot ${r.lot} (exp ${r.expiry}).`);
+      resetScan(); refresh();
+    } catch (err) { show("scanmsg", "err", err.message); }
+  };
+
+  // ---------------- manual add ----------------
+  $("m_add").onclick = async () => {
+    hide("manmsg");
+    try {
+      const r = await api("/api/receive", { vaccine_id: +$("m_vac").value, lot: $("m_lot").value.trim(),
+                                            expiry: $("m_exp").value, doses: +$("m_doses").value });
+      show("manmsg", "ok", `Added ${r.added} to lot ${r.lot}. Lot now has ${r.qty}.`);
+      $("m_lot").value = ""; $("m_doses").value = 1; refresh();
+    } catch (err) { show("manmsg", "err", err.message); }
+  };
+
+  // ---------------- inventory table ----------------
+  function runout(v) {
+    if (v.on_hand === 0) return `<span class="flag exp">Out of stock</span>`;
+    if (v.days_left == null) return `<span class="muted">no use recorded yet</span>`;
+    const when = new Date(v.runout_date + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    const left = v.days_left < 14 ? `${v.days_left} d` : `~${Math.round(v.days_left / 7)} wk`;
+    const cls = v.days_left <= 14 ? "flag exp" : v.days_left <= 30 ? "flag soon" : "";
+    const early = v.estimate_reliable ? "" : ` <span class="muted" title="Less than 2 weeks or fewer than 3 doses of history">(early)</span>`;
+    return `<span class="${cls}">${left} · ${when}</span>${early}`;
+  }
+  async function loadStock() {
+    const s = await api("/api/stock");
+    $("legend").innerHTML = `<span class="flag soon">!</span> expires within ${s.expiry_warn_days} days &nbsp; ` +
+      `<span class="flag exp">✖</span> expired &nbsp; Run-out uses up to the last ${s.usage_window_days} days of doses given`;
+    if (!s.vaccines.length) { $("stock").innerHTML = `<tr><td colspan="7" class="muted">No vaccines yet - add one below or scan a delivery above.</td></tr>`; return; }
+    $("stock").innerHTML = s.vaccines.map(v => {
+      const vflag = v.flag_expired ? `<span class="flag exp">✖</span> ` : v.flag_expiring ? `<span class="flag soon">!</span> ` : "";
+      const rate = v.rate_per_day > 0 ? `${v.rate_per_week}/wk` : `<span class="muted">—</span>`;
+      const head = `<tr class="vac"><td>${vflag}${esc(v.name)} <span class="muted" style="font-weight:400">${esc(v.prevention_type)} ${esc(v.route)}</span></td>
+        <td></td><td class="num">${v.on_hand}</td><td class="num">${v.used_last_30}</td>
+        <td class="num">${rate}</td><td>${runout(v)}</td>
+        <td class="actions"><button class="small danger" data-act="purge" data-mode="zero" data-vid="${v.id}" data-name="${esc(v.name)}">Zero out…</button></td></tr>`;
+      if (!v.lots.length) return head + `<tr class="lot"><td colspan="7" class="muted">No lots on hand</td></tr>`;
+      const lots = v.lots.map(l => {
+        const cls = l.expired ? "expired" : l.expiring_soon ? "soon" : "";
+        const flag = l.expired ? `<span class="flag exp">✖ expired</span>`
+                   : l.expiring_soon ? `<span class="flag soon">! ${l.days_to_expiry} d</span>` : "";
+        return `<tr class="lot ${cls}"><td>Lot ${esc(l.lot)} ${flag}</td><td>${esc(l.expiry)}</td><td class="num">${l.qty}</td>
+          <td></td><td></td><td></td>
+          <td class="actions">
+            <button class="small secondary" data-act="use" data-id="${l.id}">Use 1</button>
+            <button class="small danger" data-act="waste" data-id="${l.id}">Waste…</button>
+            <button class="small secondary" data-act="count" data-id="${l.id}" data-qty="${l.qty}">Set count…</button>
+          </td></tr>`;
+      }).join("");
+      return head + lots;
+    }).join("");
+  }
+  async function purge(vid, name, mode, msgEl) {
+    const what = mode === "all"
+      ? `DELETE "${name}" from the list completely: all its lots, usage history and product codes.\nThis cannot be undone.`
+      : `ZERO OUT "${name}": every lot is set to 0 so you can scan stock in fresh.\nUsage history and product codes are kept.`;
+    const typed = prompt(`${what}\n\nType the vaccine name exactly to confirm:`);
+    if (typed === null) return;
+    try {
+      const r = await api("/api/purge", { vaccine_id: vid, mode, confirm: typed.trim() });
+      show(msgEl, "ok", mode === "all"
+        ? `Deleted ${r.vaccine}: ${r.lots_removed} lot(s), ${r.doses_removed} dose(s), ${r.links_removed} product code(s).`
+        : `Zeroed out ${r.vaccine}: ${r.doses_removed} dose(s) across ${r.lots_removed} lot(s) set to 0.`);
+      refresh();
+    } catch (err) { show(msgEl, "err", err.message); }
+  }
+
+  // ---------------- add a vaccine directly ----------------
+  $("av_add").onclick = async () => {
+    hide("managemsg");
+    try {
+      let code = $("av_code").value.trim();
+      if (code && !/^\d{14}$/.test(code)) {                 // a full barcode scan: pull the GTIN out of it
+        const p = (await api("/api/parse", { raw: code })).parsed;
+        if (!p.gtin) throw new Error("Couldn't find a product code in that scan");
+        code = p.gtin;
+      }
+      if (!$("av_prev").value) throw new Error("Choose the Oscar prevention type.");
+      const v = await api("/api/vaccines", { name: $("av_name").value, prevention_type: $("av_prev").value,
+                                             route: $("av_route").value, manufacturer: $("av_mfr").value,
+                                             default_site: $("av_site").value, dose: $("av_dose").value });
+      if (code) await api("/api/gtins", { gtin: code, vaccine_id: v.id, doses_per_scan: +$("av_doses").value || 1,
+                                          description: (+$("av_doses").value || 1) > 1 ? `box of ${$("av_doses").value}` : "single" });
+      show("managemsg", "ok", `Added ${v.name}${code ? ` with product code ${code}` : ""}.`);
+      ["av_name", "av_prev", "av_mfr", "av_site", "av_route", "av_dose", "av_code"].forEach(id => $(id).value = "");
+      $("av_doses").value = 1;
+      refresh();
+    } catch (err) { show("managemsg", "err", err.message); }
+  };
+  $("av_code").addEventListener("keydown", e => { if (e.key === "Enter") e.preventDefault(); });
+
+  $("stock").addEventListener("click", async e => {
+    const b = e.target.closest("button[data-act]"); if (!b) return;
+    hide("stockmsg");
+    if (b.dataset.act === "purge") return purge(+b.dataset.vid, b.dataset.name, b.dataset.mode, "stockmsg");
+    const id = +b.dataset.id;
+    try {
+      if (b.dataset.act === "use") {
+        await api("/api/use", { lot_id: id, qty: 1, note: "manual from inventory page" });
+      } else if (b.dataset.act === "waste") {
+        const n = prompt("How many doses were wasted / broken / expired and discarded?", "1");
+        if (!n) return;
+        const why = prompt("Reason (optional)", "") || "";
+        await api("/api/adjust", { lot_id: id, kind: "waste", delta: +n, note: why });
+      } else if (b.dataset.act === "count") {
+        const n = prompt("Actual count on the shelf for this lot:", b.dataset.qty);
+        if (n === null || n === "") return;
+        await api("/api/adjust", { lot_id: id, kind: "count", qty: +n, note: "physical count" });
+      }
+      refresh();
+    } catch (err) { show("stockmsg", "err", err.message); }
+  });
+
+  async function loadManage() {
+    if ($("manage").contains(document.activeElement)) return;   // don't wipe an edit in progress
+    const g = (await api("/api/gtins")).gtins;
+    const rows = [];
+    for (const v of vaccines) {
+      const codes = g.filter(x => x.vaccine_id === v.id);
+      const purgeBtns = `<button class="small danger" data-act="purge" data-mode="zero" data-vid="${v.id}" data-name="${esc(v.name)}">Zero out…</button>
+        <button class="small danger" data-act="purge" data-mode="all" data-vid="${v.id}" data-name="${esc(v.name)}">Delete vaccine…</button>`;
+      const inp = (k, w, ph, extra = "") => `<input data-v="${v.id}" data-k="${k}" value="${esc(v[k])}" placeholder="${ph}" style="width:${w}px" ${extra}>`;
+      const pick = (k, list, cur) => `<select data-v="${v.id}" data-k="${k}">${optionsHtml(list, cur)}</select>`;
+      rows.push(`<tr class="vac"><td colspan="4">
+          <div class="row" style="gap:6px;align-items:center">
+            ${inp("name", 130, "Name")}
+            <span class="muted" style="font-weight:400">Oscar type</span>${pick("prevention_type", TYPES, v.prevention_type)}
+            <span class="muted" style="font-weight:400">Route</span>${pick("route", ROUTES, v.route)}
+            <span class="muted" style="font-weight:400">Mfr</span>${inp("manufacturer", 100, "")}
+            <span class="muted" style="font-weight:400">Usual site</span>${pick("default_site", SITES, v.default_site)}
+            <span class="muted" style="font-weight:400">Dose</span>${inp("dose", 45, "0.5")}
+            <button class="small secondary" data-act="savevac" data-vid="${v.id}">Save</button>
+          </div></td>
+        <td class="actions">${purgeBtns}</td></tr>`);
+      if (!codes.length) rows.push(`<tr class="lot"><td colspan="5" class="muted">No product codes linked</td></tr>`);
+      for (const c of codes) {
+        const belongs = `<select data-owner="${esc(c.gtin)}" title="Move this barcode to another product">` +
+          vaccines.slice().sort((a, b) => a.name.localeCompare(b.name)).map(x =>
+            `<option value="${x.id}" ${x.id === v.id ? "selected" : ""}>${esc(x.name)}</option>`).join("") + `</select>`;
+        rows.push(`<tr class="lot"><td>${belongs}</td><td>${esc(c.gtin)}</td>
+          <td><input data-desc="${esc(c.gtin)}" value="${esc(c.description)}" style="width:150px"></td>
+          <td class="num"><input data-doses="${esc(c.gtin)}" type="number" min="1" value="${c.doses_per_scan}" style="width:70px"></td>
+          <td class="actions"><button class="small secondary" data-act="savecode" data-gtin="${esc(c.gtin)}" data-vid="${v.id}">Save</button></td></tr>`);
+      }
+    }
+    $("manage").innerHTML = rows.join("") || `<tr><td colspan="5" class="muted">No vaccines yet.</td></tr>`;
+  }
+  $("manage").addEventListener("click", async e => {
+    const b = e.target.closest("button[data-act]"); if (!b) return;
+    hide("managemsg");
+    if (b.dataset.act === "purge") return purge(+b.dataset.vid, b.dataset.name, b.dataset.mode, "managemsg");
+    if (b.dataset.act === "savevac") {
+      const vid = b.dataset.vid, get = k => document.querySelector(`[data-v="${vid}"][data-k="${k}"]`).value;
+      try {
+        const r = await api("/api/vaccines", { id: +vid, name: get("name"), prevention_type: get("prevention_type"),
+                                               route: get("route"), manufacturer: get("manufacturer"), default_site: get("default_site"),
+                                               dose: get("dose") });
+        show("managemsg", "ok", `Saved ${r.name}.`);
+        b.blur(); refresh();
+      } catch (err) { show("managemsg", "err", err.message); }
+      return;
+    }
+    if (b.dataset.act === "savecode") {
+      const gtin = b.dataset.gtin;
+      try {
+        const owner = +document.querySelector(`[data-owner="${gtin}"]`).value;
+        const moved = owner !== +b.dataset.vid;
+        if (moved) {
+          const from = (vaccines.find(x => x.id === +b.dataset.vid) || {}).name, to = (vaccines.find(x => x.id === owner) || {}).name;
+          if (!confirm(`Move barcode ${gtin} from ${from} to ${to}?\n\nFuture scans of it will go to ${to}. Stock already received ` +
+                       `under ${from} stays there - correct it with "Set count…" if needed.`)) return;
+        }
+        await api("/api/gtins", { gtin, vaccine_id: owner,
+          doses_per_scan: +document.querySelector(`[data-doses="${gtin}"]`).value,
+          description: document.querySelector(`[data-desc="${gtin}"]`).value });
+        show("managemsg", "ok", moved ? `Moved ${gtin} to ${(vaccines.find(x => x.id === owner) || {}).name}.` : `Saved ${gtin}.`);
+        refresh();
+      } catch (err) { show("managemsg", "err", err.message); }
+    }
+  });
+
+  async function loadLog() {
+    const m = (await api("/api/movements?limit=30")).movements;
+    $("log").querySelector("tbody").innerHTML = m.map(r => `<tr>
+      <td>${esc(new Date(r.ts).toLocaleString())}</td><td><span class="pill">${esc(r.kind)}</span></td>
+      <td class="num">${r.delta > 0 ? "+" : ""}${r.delta}</td><td>${esc(r.name)}</td><td>Lot ${esc(r.lot)}</td>
+      <td>exp ${esc(r.expiry)}</td><td class="muted">${esc(r.note)}</td></tr>`).join("")
+      || `<tr><td class="muted">Nothing yet.</td></tr>`;
+  }
+
+  async function refresh() {
+    if (!$("apikey").value.trim()) { $("conn").textContent = "Enter the token (api_token in config.toml) to connect"; return; }
+    try {
+      await loadVaccines();
+      await Promise.all([loadStock(), loadLog(), loadManage()]);
+      $("conn").textContent = "Connected · updated " + new Date().toLocaleTimeString();
+    } catch (err) {
+      $("conn").textContent = err.status === 401 ? "Wrong token" : err.status === 403 ? "This computer is not in allowed_networks" : "Can't reach server: " + err.message;
+    }
+  }
+  refresh();
+  setInterval(() => { if (!current) refresh(); }, 60000);
+})();
+</script>
+</body>
+</html>
